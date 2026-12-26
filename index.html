@@ -1,0 +1,1432 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MarkItDown — конвертер файлов и ссылок в Markdown</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f7f4ee;
+      --surface: #fdfbf7;
+      --surface-raised: #efe9df;
+      --border: rgba(31, 27, 22, 0.09);
+      --border-strong: rgba(31, 27, 22, 0.18);
+      --text: #1f1b16;
+      --text-secondary: #5c5348;
+      --text-muted: #756b5f;
+      --accent: #a94422;
+      --accent-hover: #8f381b;
+      --accent-soft: rgba(169, 68, 34, 0.08);
+      --ok: #1f7a4c;
+      --err: #b83227;
+      --err-bg: #fcf1ef;
+      --shadow-sm: 0 1px 2px rgba(31, 27, 22, 0.05);
+      --shadow-sheet: 0 8px 24px rgba(31, 27, 22, 0.05);
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+    }
+
+    ::selection {
+      background: rgba(169, 68, 34, 0.18);
+      color: var(--text);
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(31, 27, 22, 0.16); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(31, 27, 22, 0.28); }
+
+    /* Header */
+    .topbar {
+      height: 56px;
+      padding: 0 32px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--text);
+      color: var(--surface);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .topbar-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+    }
+
+    /* Main workspace */
+    .workspace {
+      flex: 1;
+      width: 100%;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 24px 32px 32px;
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      gap: 24px;
+      min-height: 0;
+    }
+
+    /* Left column */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .intro h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+
+    .intro p {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    /* Source tabs */
+    .source-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+    }
+
+    .source-tabs button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background-color 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .source-tabs button[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow-sm);
+    }
+
+    /* Dropzone */
+    .dropzone {
+      position: relative;
+      background: var(--surface);
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 16px;
+      padding: 24px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dropzone:hover {
+      border-color: var(--accent);
+      background: #fffdfb;
+    }
+
+    .dropzone.is-dragover {
+      border-color: var(--accent);
+      border-style: solid;
+      background: var(--accent-soft);
+    }
+
+    .dropzone.is-busy {
+      pointer-events: none;
+      opacity: 0.72;
+    }
+
+    .dropzone-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--surface-raised);
+      color: var(--text-secondary);
+      display: grid;
+      place-items: center;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease);
+    }
+
+    .dropzone:hover .dropzone-icon,
+    .dropzone.is-dragover .dropzone-icon {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .dropzone-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .dropzone-hint {
+      font-size: 13px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .keycap {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+    }
+
+    .file-input {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    /* URL form */
+    .url-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .url-panel.is-visible {
+      display: flex;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .text-input {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--text);
+      transition: border-color 140ms var(--ease);
+    }
+
+    .text-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .text-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .url-help {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    /* Options accordion */
+    .options {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .options summary {
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    .options summary::-webkit-details-marker { display: none; }
+
+    .options summary svg {
+      transition: transform 160ms var(--ease);
+      color: var(--text-muted);
+    }
+
+    .options[open] summary svg {
+      transform: rotate(180deg);
+    }
+
+    .options-body {
+      padding: 12px 14px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .check-row input {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+      margin: 0;
+    }
+
+    .opt-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .opt-caption {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    .text-input-sm {
+      height: 32px;
+      font-size: 12px;
+    }
+
+    /* Converted documents list */
+    .doc-list-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .doc-list-wrap.is-visible {
+      display: flex;
+    }
+
+    .doc-list-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .link-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent);
+      cursor: pointer;
+    }
+
+    .link-btn:hover { text-decoration: underline; }
+
+    .doc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .doc-item {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+    }
+
+    .doc-item:hover {
+      background: #fffdfb;
+    }
+
+    .doc-item.is-active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .doc-item-icon {
+      color: var(--text-muted);
+      flex-shrink: 0;
+      display: flex;
+    }
+
+    .doc-item-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .doc-item-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .doc-item-meta {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Error message */
+    .error-box {
+      display: none;
+      background: var(--err-bg);
+      border: 1px solid rgba(184, 50, 39, 0.24);
+      border-radius: 10px;
+      padding: 12px 14px;
+      color: var(--err);
+      font-size: 13px;
+      line-height: 1.45;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .error-box.is-visible {
+      display: flex;
+    }
+
+    .error-box svg {
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    /* Supported formats */
+    .formats {
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .formats-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin: 0 0 6px;
+    }
+
+    .formats-list {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    /* Right column: Markdown sheet */
+    .sheet {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow-sheet);
+      display: flex;
+      flex-direction: column;
+      min-height: 520px;
+      overflow: hidden;
+    }
+
+    .sheet-bar {
+      padding: 12px 16px 12px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .sheet-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .sheet-filename {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sheet-stats {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .sheet-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Segmented toggle */
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+    }
+
+    .segmented button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow-sm);
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 120ms var(--ease);
+    }
+
+    .btn:active:not(:disabled) { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    .btn-secondary {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+    }
+    .btn-secondary:hover:not(:disabled) { background: var(--surface-raised); }
+
+    .btn-primary {
+      background: var(--accent);
+      border: 1px solid transparent;
+      color: #fdfbf7;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-full { width: 100%; height: 38px; }
+
+    /* Sheet body */
+    .sheet-body {
+      flex: 1;
+      overflow: auto;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 48px 24px;
+      text-align: center;
+      color: var(--text-muted);
+      gap: 8px;
+    }
+
+    .empty-state-title {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .empty-state-desc {
+      font-size: 13px;
+      max-width: 40ch;
+    }
+
+    .raw-output {
+      display: none;
+      width: 100%;
+      flex: 1;
+      margin: 0;
+      padding: 24px 28px;
+      border: 0;
+      resize: none;
+      background: transparent;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--text);
+      outline: none;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .preview-output {
+      display: none;
+      padding: 28px 36px 40px;
+      max-width: 74ch;
+      color: var(--text);
+      font-size: 15px;
+      line-height: 1.68;
+    }
+
+    .preview-output h1, .preview-output h2, .preview-output h3, .preview-output h4 {
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      margin: 1.5em 0 0.5em;
+    }
+    .preview-output h1:first-child, .preview-output h2:first-child { margin-top: 0; }
+    .preview-output h1 { font-size: 24px; }
+    .preview-output h2 { font-size: 19px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    .preview-output h3 { font-size: 16px; }
+    .preview-output p { margin: 0 0 1em; }
+    .preview-output ul, .preview-output ol { margin: 0 0 1em; padding-left: 22px; }
+    .preview-output li { margin-bottom: 4px; }
+    .preview-output blockquote {
+      margin: 0 0 1em;
+      padding: 4px 0 4px 16px;
+      border-left: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+    }
+    .preview-output code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--surface-raised);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    .preview-output pre {
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      margin: 0 0 1.2em;
+    }
+    .preview-output pre code {
+      background: transparent;
+      padding: 0;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .preview-output table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 0 1.2em;
+      font-size: 13.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .preview-output th, .preview-output td {
+      border: 1px solid var(--border-strong);
+      padding: 8px 12px;
+      text-align: left;
+    }
+    .preview-output th { background: var(--surface-raised); font-weight: 500; }
+    .preview-output a { color: var(--accent); text-underline-offset: 3px; }
+    .preview-output hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+
+    /* Loading bar */
+    .progress-line {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--accent);
+      transform-origin: left;
+      transform: scaleX(0);
+      opacity: 0;
+      transition: opacity 160ms var(--ease);
+    }
+
+    .progress-line.is-active {
+      opacity: 1;
+      animation: progress-indeterminate 1.2s var(--ease) infinite;
+    }
+
+    @keyframes progress-indeterminate {
+      0% { transform: translateX(-30%) scaleX(0.3); }
+      50% { transform: translateX(30%) scaleX(0.55); }
+      100% { transform: translateX(100%) scaleX(0.2); }
+    }
+
+    @media (max-width: 900px) {
+      html, body { height: auto; min-height: 100%; }
+      .topbar { padding: 0 20px; }
+      .workspace {
+        grid-template-columns: 1fr;
+        padding: 20px;
+        min-height: auto;
+      }
+      .sidebar { overflow: visible; padding-right: 0; }
+      .sheet { min-height: 440px; }
+      .preview-output { padding: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="8" y1="13" x2="16" y2="13"/>
+          <line x1="8" y1="17" x2="13" y2="17"/>
+        </svg>
+      </span>
+      <span>MarkItDown</span>
+    </div>
+    <div class="topbar-meta">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span>Локальный сервер · без лимита</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="sidebar" aria-label="Источник конвертации">
+      <div class="intro">
+        <h1>Конвертация в Markdown</h1>
+        <p>Загрузите файлы любого размера или вставьте ссылку на GitHub-репозиторий, YouTube или веб-страницу.</p>
+      </div>
+
+      <div class="source-tabs" role="tablist" aria-label="Тип источника">
+        <button type="button" role="tab" id="tabFile" aria-selected="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+          </svg>
+          <span>Файлы</span>
+        </button>
+        <button type="button" role="tab" id="tabUrl" aria-selected="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+          <span>GitHub / Ссылка</span>
+        </button>
+      </div>
+
+      <label class="dropzone" id="dropzone" for="fileInput">
+        <input class="file-input" id="fileInput" type="file" multiple>
+        <span class="dropzone-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </span>
+        <span class="dropzone-title" id="dropTitle">Перетащите файлы сюда или выберите</span>
+        <span class="dropzone-hint">
+          <span>Без ограничения размера</span>
+          <span>·</span>
+          <span>Вставка</span>
+          <kbd class="keycap">⌘V</kbd>
+        </span>
+      </label>
+
+      <form class="url-panel" id="urlPanel">
+        <div>
+          <label class="field-label" for="urlInput">Ссылка на GitHub, YouTube или сайт</label>
+          <input
+            class="text-input"
+            id="urlInput"
+            type="url"
+            placeholder="https://github.com/microsoft/markitdown"
+            autocomplete="off"
+            required
+          >
+        </div>
+        <p class="url-help">GitHub-репозиторий собирается целиком в один .md со структурой и файлами. Также работают ссылки на ветки, отдельные файлы, YouTube-транскрипты и любые веб-страницы.</p>
+        <button type="submit" class="btn btn-primary btn-full" id="urlSubmitBtn">Конвертировать ссылку</button>
+      </form>
+
+      <details class="options">
+        <summary>
+          <span>Параметры MarkItDown</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </summary>
+        <div class="options-body">
+          <label class="check-row">
+            <input type="checkbox" id="optKeepDataUris">
+            <span>Сохранять data-URI изображений</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="optEnablePlugins">
+            <span>Включить сторонние плагины MarkItDown</span>
+          </label>
+
+          <div class="opt-group">
+            <p class="opt-caption">Расшифровка видео и аудио (локальный Whisper)</p>
+            <select class="text-input text-input-sm" id="optWhisperModel" aria-label="Модель Whisper">
+              <option value="tiny">tiny — очень быстро, базовое качество</option>
+              <option value="base">base — быстро</option>
+              <option value="small" selected>small — оптимально для русского</option>
+              <option value="medium">medium — точнее, медленнее</option>
+            </select>
+            <select class="text-input text-input-sm" id="optWhisperLang" aria-label="Язык речи">
+              <option value="" selected>Язык: автоопределение</option>
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+
+          <div class="opt-group">
+            <p class="opt-caption">GitHub Token (для приватных репо и снятия лимита API)</p>
+            <input class="text-input text-input-sm" id="optGithubToken" type="password" placeholder="ghp_...">
+          </div>
+
+          <div class="opt-group">
+            <p class="opt-caption">LLM для описания изображений (опционально, OpenAI-совместимый API)</p>
+            <input class="text-input text-input-sm" id="optLlmKey" type="password" placeholder="API Key (sk-...)">
+            <input class="text-input text-input-sm" id="optLlmModel" type="text" placeholder="Модель (по умолчанию gpt-4o-mini)">
+            <input class="text-input text-input-sm" id="optLlmBaseUrl" type="url" placeholder="Base URL (по умолчанию api.openai.com/v1)">
+            <input class="text-input text-input-sm" id="optLlmPrompt" type="text" placeholder="Свой промпт для описания картинок">
+          </div>
+        </div>
+      </details>
+
+      <div class="error-box" id="errorBox" role="alert">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <span id="errorText"></span>
+      </div>
+
+      <div class="doc-list-wrap" id="docListWrap">
+        <div class="doc-list-header">
+          <span id="docListCount">Документы</span>
+          <button type="button" class="link-btn" id="downloadAllBtn">Скачать всё одним .md</button>
+        </div>
+        <div class="doc-list" id="docList"></div>
+      </div>
+
+      <div class="formats">
+        <p class="formats-label">Поддерживаемые форматы</p>
+        <p class="formats-list">PDF · DOCX · PPTX · XLSX · XLS · HTML · CSV · JSON · XML · EPUB · ZIP · TXT · JPG · PNG · MP4 · MOV · MKV · WEBM · MP3 · WAV · M4A · GitHub · YouTube · URL</p>
+      </div>
+    </section>
+
+    <section class="sheet" aria-label="Результат Markdown">
+      <div class="sheet-bar">
+        <div class="sheet-title-group">
+          <span class="sheet-filename" id="outputName">Без документа</span>
+          <span class="sheet-stats" id="outputStats"></span>
+        </div>
+
+        <div class="sheet-actions">
+          <div class="segmented" role="group" aria-label="Режим отображения">
+            <button type="button" id="modeRaw" aria-pressed="true">Исходник</button>
+            <button type="button" id="modePreview" aria-pressed="false">Просмотр</button>
+          </div>
+
+          <button type="button" class="btn btn-secondary" id="copyBtn" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span id="copyLabel">Копировать</span>
+          </button>
+
+          <button type="button" class="btn btn-primary" id="downloadBtn" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Скачать .md</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sheet-body">
+        <div class="progress-line" id="progressLine" aria-hidden="true"></div>
+
+        <div class="empty-state" id="emptyState">
+          <span class="empty-state-title">Готово к конвертации</span>
+          <span class="empty-state-desc">Выберите один или несколько файлов слева либо вставьте ссылку на GitHub-репозиторий.</span>
+        </div>
+
+        <textarea class="raw-output" id="rawOutput" readonly spellcheck="false" aria-label="Текст Markdown"></textarea>
+        <article class="preview-output" id="previewOutput" aria-label="Предпросмотр Markdown"></article>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const tabFile = document.getElementById("tabFile");
+    const tabUrl = document.getElementById("tabUrl");
+    const dropzone = document.getElementById("dropzone");
+    const urlPanel = document.getElementById("urlPanel");
+    const urlInput = document.getElementById("urlInput");
+    const urlSubmitBtn = document.getElementById("urlSubmitBtn");
+    const fileInput = document.getElementById("fileInput");
+    const dropTitle = document.getElementById("dropTitle");
+    const errorBox = document.getElementById("errorBox");
+    const errorText = document.getElementById("errorText");
+    const docListWrap = document.getElementById("docListWrap");
+    const docList = document.getElementById("docList");
+    const docListCount = document.getElementById("docListCount");
+    const downloadAllBtn = document.getElementById("downloadAllBtn");
+    const outputName = document.getElementById("outputName");
+    const outputStats = document.getElementById("outputStats");
+    const emptyState = document.getElementById("emptyState");
+    const rawOutput = document.getElementById("rawOutput");
+    const previewOutput = document.getElementById("previewOutput");
+    const progressLine = document.getElementById("progressLine");
+    const modeRawBtn = document.getElementById("modeRaw");
+    const modePreviewBtn = document.getElementById("modePreview");
+    const copyBtn = document.getElementById("copyBtn");
+    const copyLabel = document.getElementById("copyLabel");
+    const downloadBtn = document.getElementById("downloadBtn");
+
+    const optKeepDataUris = document.getElementById("optKeepDataUris");
+    const optEnablePlugins = document.getElementById("optEnablePlugins");
+    const optWhisperModel = document.getElementById("optWhisperModel");
+    const optWhisperLang = document.getElementById("optWhisperLang");
+    const optGithubToken = document.getElementById("optGithubToken");
+    const optLlmKey = document.getElementById("optLlmKey");
+    const optLlmModel = document.getElementById("optLlmModel");
+    const optLlmBaseUrl = document.getElementById("optLlmBaseUrl");
+    const optLlmPrompt = document.getElementById("optLlmPrompt");
+
+    const docs = [];
+    let activeIndex = -1;
+    let viewMode = "raw";
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} Б`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+      if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+      return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+    }
+
+    function getOptions() {
+      return {
+        enable_plugins: optEnablePlugins.checked,
+        keep_data_uris: optKeepDataUris.checked,
+        whisper_model: optWhisperModel.value,
+        whisper_language: optWhisperLang.value,
+        github_token: optGithubToken.value.trim(),
+        llm_api_key: optLlmKey.value.trim(),
+        llm_model: optLlmModel.value.trim(),
+        llm_base_url: optLlmBaseUrl.value.trim(),
+        llm_prompt: optLlmPrompt.value.trim(),
+      };
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderInline(text) {
+      let out = escapeHtml(text);
+      out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+      out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+      out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      return out;
+    }
+
+    function renderMarkdown(md) {
+      const lines = md.replace(/\r\n/g, "\n").split("\n");
+      const html = [];
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+
+        if (line.startsWith("```")) {
+          const fence = line.startsWith("````") ? "````" : "```";
+          const code = [];
+          i++;
+          while (i < lines.length && !lines[i].startsWith(fence)) {
+            code.push(escapeHtml(lines[i]));
+            i++;
+          }
+          i++;
+          html.push(`<pre><code>${code.join("\n")}</code></pre>`);
+          continue;
+        }
+
+        if (/^---+$|^\*\*\*+$/.test(line.trim())) {
+          html.push("<hr>");
+          i++;
+          continue;
+        }
+
+        const heading = line.match(/^(#{1,4})\s+(.+)$/);
+        if (heading) {
+          const level = heading[1].length;
+          html.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+          i++;
+          continue;
+        }
+
+        if (line.startsWith("> ")) {
+          const quote = [];
+          while (i < lines.length && lines[i].startsWith("> ")) {
+            quote.push(renderInline(lines[i].slice(2)));
+            i++;
+          }
+          html.push(`<blockquote><p>${quote.join("<br>")}</p></blockquote>`);
+          continue;
+        }
+
+        if (/^\s*[-*]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+            items.push(`<li>${renderInline(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`);
+            i++;
+          }
+          html.push(`<ul>${items.join("")}</ul>`);
+          continue;
+        }
+
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            items.push(`<li>${renderInline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+            i++;
+          }
+          html.push(`<ol>${items.join("")}</ol>`);
+          continue;
+        }
+
+        if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+          const splitRow = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+          const headers = splitRow(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+            rows.push(splitRow(lines[i]));
+            i++;
+          }
+          const thead = `<thead><tr>${headers.map((h) => `<th>${renderInline(h)}</th>`).join("")}</tr></thead>`;
+          const tbody = `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+          html.push(`<table>${thead}${tbody}</table>`);
+          continue;
+        }
+
+        if (line.trim() === "") {
+          i++;
+          continue;
+        }
+
+        const para = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() !== "" &&
+          !lines[i].startsWith("```") &&
+          !/^(#{1,4})\s+/.test(lines[i]) &&
+          !lines[i].startsWith("> ") &&
+          !/^\s*[-*]\s+/.test(lines[i]) &&
+          !/^\s*\d+\.\s+/.test(lines[i])
+        ) {
+          para.push(renderInline(lines[i]));
+          i++;
+        }
+        html.push(`<p>${para.join("<br>")}</p>`);
+      }
+
+      return html.join("\n");
+    }
+
+    function showError(message) {
+      errorText.textContent = message;
+      errorBox.classList.add("is-visible");
+    }
+
+    function clearError() {
+      errorBox.classList.remove("is-visible");
+      errorText.textContent = "";
+    }
+
+    function setBusy(busy, label) {
+      dropzone.classList.toggle("is-busy", busy);
+      urlSubmitBtn.disabled = busy;
+      progressLine.classList.toggle("is-active", busy);
+      dropTitle.textContent = busy ? (label || "Конвертация…") : "Перетащите файлы сюда или выберите";
+      urlSubmitBtn.textContent = busy ? "Загрузка и конвертация…" : "Конвертировать ссылку";
+    }
+
+    function renderDocList() {
+      docListWrap.classList.toggle("is-visible", docs.length > 0);
+      docListCount.textContent = `Документы (${docs.length})`;
+      downloadAllBtn.style.display = docs.length > 1 ? "inline" : "none";
+      docList.innerHTML = "";
+
+      docs.forEach((doc, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "doc-item" + (idx === activeIndex ? " is-active" : "");
+        btn.innerHTML = `
+          <span class="doc-item-icon" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+            </svg>
+          </span>
+          <div class="doc-item-info">
+            <div class="doc-item-name">${escapeHtml(doc.source_name)}</div>
+            <div class="doc-item-meta">${formatBytes(doc.bytes)} · ${doc.elapsed_ms} мс</div>
+          </div>
+        `;
+        btn.addEventListener("click", () => selectDoc(idx));
+        docList.appendChild(btn);
+      });
+    }
+
+    function selectDoc(index) {
+      activeIndex = index;
+      const doc = docs[activeIndex];
+      if (!doc) return;
+
+      const linesCount = doc.markdown ? doc.markdown.split("\n").length : 0;
+      const wordsCount = doc.markdown.trim() ? doc.markdown.trim().split(/\s+/).length : 0;
+
+      outputName.textContent = doc.filename;
+      outputStats.textContent = `${linesCount} строк · ${wordsCount} слов · ${doc.elapsed_ms} мс`;
+
+      rawOutput.value = doc.markdown;
+      // Avoid blocking the UI thread on multi-megabyte repo previews unless preview tab is open.
+      if (viewMode === "preview") {
+        previewOutput.innerHTML = renderMarkdown(doc.markdown);
+      }
+
+      copyBtn.disabled = !doc.markdown;
+      downloadBtn.disabled = !doc.markdown;
+      renderDocList();
+      updateView();
+    }
+
+    function updateView() {
+      const doc = docs[activeIndex];
+      const hasDoc = Boolean(doc && doc.markdown.length > 0);
+      emptyState.style.display = hasDoc ? "none" : "flex";
+      rawOutput.style.display = hasDoc && viewMode === "raw" ? "block" : "none";
+      previewOutput.style.display = hasDoc && viewMode === "preview" ? "block" : "none";
+      if (hasDoc && viewMode === "preview") {
+        previewOutput.innerHTML = renderMarkdown(doc.markdown);
+      }
+      modeRawBtn.setAttribute("aria-pressed", String(viewMode === "raw"));
+      modePreviewBtn.setAttribute("aria-pressed", String(viewMode === "preview"));
+    }
+
+    async function convertFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      clearError();
+
+      const opts = getOptions();
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setBusy(true, files.length > 1 ? `Файл ${i + 1} из ${files.length}: ${file.name}` : `Конвертация ${file.name}…`);
+
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("enable_plugins", String(opts.enable_plugins));
+        formData.append("keep_data_uris", String(opts.keep_data_uris));
+        formData.append("whisper_model", opts.whisper_model);
+        formData.append("whisper_language", opts.whisper_language);
+        formData.append("llm_api_key", opts.llm_api_key);
+        formData.append("llm_model", opts.llm_model);
+        formData.append("llm_base_url", opts.llm_base_url);
+        formData.append("llm_prompt", opts.llm_prompt);
+
+        try {
+          const res = await fetch("/convert", { method: "POST", body: formData });
+          const payload = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(payload.detail || `Не удалось преобразовать ${file.name}.`);
+          }
+          docs.unshift(payload);
+          selectDoc(0);
+        } catch (err) {
+          showError(err.message || "Сбой соединения с локальным сервером.");
+        }
+      }
+
+      setBusy(false);
+      fileInput.value = "";
+    }
+
+    async function convertUrl(url) {
+      if (!url) return;
+      clearError();
+      setBusy(true);
+
+      try {
+        const res = await fetch("/convert-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, ...getOptions() }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(payload.detail || "Не удалось конвертировать ссылку.");
+        }
+        docs.unshift(payload);
+        selectDoc(0);
+      } catch (err) {
+        showError(err.message || "Сбой соединения с локальным сервером.");
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function downloadText(text, filename) {
+      const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function switchSource(mode) {
+      const isFile = mode === "file";
+      tabFile.setAttribute("aria-selected", String(isFile));
+      tabUrl.setAttribute("aria-selected", String(!isFile));
+      dropzone.style.display = isFile ? "flex" : "none";
+      urlPanel.classList.toggle("is-visible", !isFile);
+      if (!isFile) urlInput.focus();
+    }
+
+    tabFile.addEventListener("click", () => switchSource("file"));
+    tabUrl.addEventListener("click", () => switchSource("url"));
+
+    fileInput.addEventListener("change", (e) => {
+      if (e.target.files?.length) convertFiles(e.target.files);
+    });
+
+    urlPanel.addEventListener("submit", (e) => {
+      e.preventDefault();
+      convertUrl(urlInput.value.trim());
+    });
+
+    ["dragenter", "dragover"].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropzone.classList.add("is-dragover");
+      });
+    });
+
+    ["dragleave", "drop"].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("is-dragover");
+      });
+    });
+
+    dropzone.addEventListener("drop", (e) => {
+      if (e.dataTransfer?.files?.length) convertFiles(e.dataTransfer.files);
+    });
+
+    window.addEventListener("paste", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      if (e.clipboardData?.files?.length) {
+        switchSource("file");
+        convertFiles(e.clipboardData.files);
+        return;
+      }
+      const text = e.clipboardData?.getData("text")?.trim() || "";
+      if (/^https?:\/\//i.test(text)) {
+        switchSource("url");
+        urlInput.value = text;
+        convertUrl(text);
+      }
+    });
+
+    modeRawBtn.addEventListener("click", () => {
+      viewMode = "raw";
+      updateView();
+    });
+
+    modePreviewBtn.addEventListener("click", () => {
+      viewMode = "preview";
+      updateView();
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      const doc = docs[activeIndex];
+      if (!doc?.markdown) return;
+      try {
+        await navigator.clipboard.writeText(doc.markdown);
+        copyLabel.textContent = "Скопировано";
+        setTimeout(() => { copyLabel.textContent = "Копировать"; }, 1600);
+      } catch {
+        rawOutput.select();
+        document.execCommand("copy");
+      }
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      const doc = docs[activeIndex];
+      if (!doc?.markdown) return;
+      downloadText(doc.markdown, doc.filename);
+    });
+
+    downloadAllBtn.addEventListener("click", () => {
+      if (!docs.length) return;
+      const merged = docs
+        .map((d) => `<!-- ${d.source_name} -->\n\n${d.markdown}`)
+        .join("\n\n---\n\n");
+      downloadText(merged, "markitdown-bundle.md");
+    });
+  </script>
+</body>
+</html>

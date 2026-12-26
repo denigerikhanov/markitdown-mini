@@ -1,0 +1,18 @@
+[project]
+name = "markitdown-mini"
+version = "0.1.0"
+description = "Локальный конвертер файлов в Markdown на базе Microsoft MarkItDown"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "markitdown[all]",
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+    "faster-whisper>=1.2.1",
+]
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "pytest",
+]
