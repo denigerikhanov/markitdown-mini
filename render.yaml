@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: markitdown-mini
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: MAX_FILE_MB
+        value: "25"
+      - key: MAX_REPO_ZIP_MB
+        value: "30"
+      - key: MAX_AUDIO_SECONDS
+        value: "300"
+      - key: RATE_LIMIT_PER_MIN
+        value: "10"
+      - key: MAX_CONCURRENT_JOBS
+        value: "2"
+      - key: WHISPER_DEFAULT_MODEL
+        value: tiny
+      - key: ALLOWED_WHISPER_MODELS
+        value: tiny,base

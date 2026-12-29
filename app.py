@@ -1,10 +1,14 @@
+import asyncio
 import io
+import ipaddress
 import os
 import re
+import socket
 import subprocess
 import tempfile
 import time
 import zipfile
+from collections import defaultdict, deque
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +16,7 @@ from urllib.parse import urlparse
 
 import requests
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from markitdown import (
@@ -24,39 +28,35 @@ from markitdown import (
 from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parent
-CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB streaming chunks, no total file size limit
+CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB streaming chunks
+
+# Configurable limits via env vars (0 = unlimited for local use; public defaults protect free servers).
+MAX_FILE_MB = int(os.getenv("MAX_FILE_MB", "25"))
+MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024 if MAX_FILE_MB > 0 else 0
+MAX_REPO_ZIP_MB = int(os.getenv("MAX_REPO_ZIP_MB", "30"))
+MAX_REPO_ZIP_BYTES = MAX_REPO_ZIP_MB * 1024 * 1024 if MAX_REPO_ZIP_MB > 0 else 0
+MAX_AUDIO_SECONDS = int(os.getenv("MAX_AUDIO_SECONDS", "600"))  # 10 min default
+RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "10"))
+MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
+ALLOW_PRIVATE_URLS = os.getenv("ALLOW_PRIVATE_URLS", "0") == "1"
+WHISPER_DEFAULT_MODEL = os.getenv("WHISPER_DEFAULT_MODEL", "small")
+ALLOWED_WHISPER_MODELS = {
+    m.strip()
+    for m in os.getenv("ALLOWED_WHISPER_MODELS", "tiny,base,small,medium").split(",")
+    if m.strip()
+}
+
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpeg", ".mpg", ".flv", ".wmv"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".opus", ".wma"}
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
-ALLOWED_WHISPER_MODELS = {"tiny", "base", "small", "medium"}
 
 GITHUB_SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    "__pycache__",
-    ".venv",
-    "venv",
-    "dist",
-    "build",
-    ".next",
-    ".nuxt",
-    "target",
-    "vendor",
-    ".idea",
-    ".vscode",
-    ".pytest_cache",
-    ".mypy_cache",
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+    ".next", ".nuxt", "target", "vendor", ".idea", ".vscode", ".pytest_cache", ".mypy_cache",
 }
 GITHUB_SKIP_FILES = {
-    "package-lock.json",
-    "yarn.lock",
-    "pnpm-lock.yaml",
-    "uv.lock",
-    "poetry.lock",
-    "Cargo.lock",
-    "composer.lock",
-    "Gemfile.lock",
-    ".DS_Store",
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "uv.lock", "poetry.lock",
+    "Cargo.lock", "composer.lock", "Gemfile.lock", ".DS_Store",
 }
 GITHUB_DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".xls", ".epub"}
 GITHUB_BINARY_EXTS = {
@@ -81,6 +81,57 @@ GITHUB_REPO_RE = re.compile(
 
 app = FastAPI(title="MarkItDown Mini")
 default_converter = MarkItDown(enable_plugins=False)
+_job_semaphore = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _check_rate_limit(request: Request) -> None:
+    if RATE_LIMIT_PER_MIN <= 0:
+        return
+    ip = _client_ip(request)
+    now = time.monotonic()
+    bucket = _rate_buckets[ip]
+    while bucket and now - bucket[0] > 60.0:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT_PER_MIN:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Слишком много запросов (лимит: {RATE_LIMIT_PER_MIN} в минуту). Подождите немного и повторите.",
+        )
+    bucket.append(now)
+
+
+def _validate_public_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(
+            status_code=400,
+            detail="Укажите корректную ссылку, начинающуюся с http:// или https://.",
+        )
+    if ALLOW_PRIVATE_URLS:
+        return
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось определить адрес хоста по указанной ссылке.",
+        ) from exc
+
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            raise HTTPException(
+                status_code=400,
+                detail="Локальные и внутренние сетевые адреса запрещены в целях безопасности сервера.",
+            )
 
 
 class _SimpleOpenAIClient:
@@ -116,6 +167,7 @@ def _make_converter(
     kwargs: dict = {"enable_plugins": enable_plugins}
     if llm_api_key.strip():
         base_url = llm_base_url.strip() or "https://api.openai.com/v1"
+        _validate_public_url(base_url)
         kwargs["llm_client"] = _SimpleOpenAIClient(llm_api_key.strip(), base_url)
         kwargs["llm_model"] = llm_model.strip() or "gpt-4o-mini"
         if llm_prompt.strip():
@@ -137,13 +189,41 @@ def _get_whisper_model(model_size: str):
     return WhisperModel(model_size, device="cpu", compute_type="int8")
 
 
+def _probe_duration_seconds(path: Path) -> float | None:
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return float(proc.stdout.strip())
+    except Exception:
+        return None
+    return None
+
+
 def _transcribe_media(
     tmp_path: Path,
     safe_name: str,
-    whisper_model: str = "small",
+    whisper_model: str = WHISPER_DEFAULT_MODEL,
     whisper_language: str = "",
 ) -> str:
-    model_name = whisper_model if whisper_model in ALLOWED_WHISPER_MODELS else "small"
+    if MAX_AUDIO_SECONDS > 0:
+        duration_sec = _probe_duration_seconds(tmp_path)
+        if duration_sec is not None and duration_sec > MAX_AUDIO_SECONDS:
+            mins = MAX_AUDIO_SECONDS // 60
+            raise HTTPException(
+                status_code=413,
+                detail=f"Длительность медиа превышает лимит сервера ({mins} мин). Обрежьте файл или запустите приложение локально без ограничений.",
+            )
+
+    fallback = WHISPER_DEFAULT_MODEL if WHISPER_DEFAULT_MODEL in ALLOWED_WHISPER_MODELS else sorted(ALLOWED_WHISPER_MODELS)[0]
+    model_name = whisper_model if whisper_model in ALLOWED_WHISPER_MODELS else fallback
     lang = whisper_language.strip().lower() or None
 
     wav_fd, wav_name = tempfile.mkstemp(suffix=".wav")
@@ -157,12 +237,12 @@ def _transcribe_media(
             ],
             capture_output=True,
             text=True,
-            timeout=600,
+            timeout=300,
         )
         if proc.returncode != 0 or not wav_path.exists() or wav_path.stat().st_size < 100:
             raise HTTPException(
                 status_code=422,
-                detail="Не удалось извлечь аудиодорожку из видео/аудио. Проверьте, что в файле есть звук и установлен ffmpeg.",
+                detail="Не удалось извлечь аудиодорожку из видео/аудио. Проверьте, что в файле есть звук.",
             )
 
         model = _get_whisper_model(model_name)
@@ -257,8 +337,13 @@ def _convert_github_repo(
         with os.fdopen(tmp_fd, "wb") as f:
             for chunk in res.iter_content(chunk_size=CHUNK_SIZE):
                 if chunk:
-                    f.write(chunk)
                     total_bytes += len(chunk)
+                    if MAX_REPO_ZIP_BYTES > 0 and total_bytes > MAX_REPO_ZIP_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Архив репозитория превышает лимит сервера ({MAX_REPO_ZIP_MB} МБ). Укажите ссылку на конкретную папку (/tree/main/subfolder).",
+                        )
+                    f.write(chunk)
 
         prefix_filter = (subpath or "").strip("/")
         included_paths: list[str] = []
@@ -307,7 +392,6 @@ def _convert_github_repo(
                         skipped_binary += 1
                     continue
 
-                # Skip binary files that contain NUL bytes
                 if b"\x00" in raw[:8192]:
                     skipped_binary += 1
                     continue
@@ -367,32 +451,52 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/config")
+async def get_config() -> dict:
+    return {
+        "max_file_mb": MAX_FILE_MB,
+        "max_repo_zip_mb": MAX_REPO_ZIP_MB,
+        "max_audio_minutes": MAX_AUDIO_SECONDS // 60 if MAX_AUDIO_SECONDS > 0 else 0,
+        "rate_limit_per_min": RATE_LIMIT_PER_MIN,
+        "whisper_default_model": WHISPER_DEFAULT_MODEL,
+        "allowed_whisper_models": sorted(ALLOWED_WHISPER_MODELS),
+        "stateless": True,
+    }
+
+
 @app.post("/convert")
 async def convert_file(
+    request: Request,
     file: UploadFile = File(...),
     enable_plugins: bool = Form(False),
     keep_data_uris: bool = Form(False),
-    whisper_model: str = Form("small"),
+    whisper_model: str = Form(WHISPER_DEFAULT_MODEL),
     whisper_language: str = Form(""),
     llm_api_key: str = Form(""),
     llm_model: str = Form(""),
     llm_base_url: str = Form(""),
     llm_prompt: str = Form(""),
 ) -> dict[str, str | int]:
+    _check_rate_limit(request)
     safe_name = Path(file.filename or "document").name
     ext = Path(safe_name).suffix.lower()
     stem = Path(safe_name).stem or "document"
     started = time.perf_counter()
 
-    # Stream upload to disk in chunks so arbitrarily large files never exhaust RAM.
+    # Stream upload to an ephemeral temp file; always deleted in finally (zero persistence).
     tmp_fd, tmp_name = tempfile.mkstemp(suffix=ext)
     tmp_path = Path(tmp_name)
     total_bytes = 0
     try:
         with os.fdopen(tmp_fd, "wb") as out:
             while chunk := await file.read(CHUNK_SIZE):
-                out.write(chunk)
                 total_bytes += len(chunk)
+                if MAX_FILE_BYTES > 0 and total_bytes > MAX_FILE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Файл превышает лимит сервера ({MAX_FILE_MB} МБ). Уменьшите размер или запустите локально без ограничений.",
+                    )
+                out.write(chunk)
 
         if total_bytes == 0:
             raise HTTPException(
@@ -400,22 +504,23 @@ async def convert_file(
                 detail="Файл пустой. Выберите непустой документ.",
             )
 
-        is_media = ext in MEDIA_EXTS or (file.content_type or "").startswith(("video/", "audio/"))
-        if is_media:
-            markdown = await run_in_threadpool(
-                _transcribe_media, tmp_path, safe_name, whisper_model, whisper_language
-            )
-        else:
-            md = _make_converter(
-                enable_plugins=enable_plugins,
-                llm_api_key=llm_api_key,
-                llm_model=llm_model,
-                llm_base_url=llm_base_url,
-                llm_prompt=llm_prompt,
-            )
-            markdown = await run_in_threadpool(
-                _convert_local_file, tmp_path, safe_name, file.content_type, md, keep_data_uris
-            )
+        async with _job_semaphore:
+            is_media = ext in MEDIA_EXTS or (file.content_type or "").startswith(("video/", "audio/"))
+            if is_media:
+                markdown = await run_in_threadpool(
+                    _transcribe_media, tmp_path, safe_name, whisper_model, whisper_language
+                )
+            else:
+                md = _make_converter(
+                    enable_plugins=enable_plugins,
+                    llm_api_key=llm_api_key,
+                    llm_model=llm_model,
+                    llm_base_url=llm_base_url,
+                    llm_prompt=llm_prompt,
+                )
+                markdown = await run_in_threadpool(
+                    _convert_local_file, tmp_path, safe_name, file.content_type, md, keep_data_uris
+                )
     except HTTPException:
         raise
     except UnsupportedFormatException as exc:
@@ -447,14 +552,11 @@ async def convert_file(
 
 
 @app.post("/convert-url")
-async def convert_url(req: UrlConvertRequest) -> dict[str, str | int]:
+async def convert_url(request: Request, req: UrlConvertRequest) -> dict[str, str | int]:
+    _check_rate_limit(request)
     url = req.url.strip()
+    _validate_public_url(url)
     parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(
-            status_code=400,
-            detail="Укажите корректную ссылку, начинающуюся с http:// или https://.",
-        )
 
     started = time.perf_counter()
     md = _make_converter(
@@ -466,39 +568,40 @@ async def convert_url(req: UrlConvertRequest) -> dict[str, str | int]:
     )
 
     try:
-        gh_match = GITHUB_REPO_RE.match(url)
-        if gh_match:
-            owner, repo, kind, branch, subpath = gh_match.groups()
-            if kind == "blob" and branch and subpath:
-                raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{subpath}"
+        async with _job_semaphore:
+            gh_match = GITHUB_REPO_RE.match(url)
+            if gh_match:
+                owner, repo, kind, branch, subpath = gh_match.groups()
+                if kind == "blob" and branch and subpath:
+                    raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{subpath}"
+                    result = await run_in_threadpool(
+                        md.convert_uri, raw_url, keep_data_uris=req.keep_data_uris
+                    )
+                    markdown = result.text_content or ""
+                    out_name = f"{Path(subpath).stem or repo}.md"
+                    size_bytes = len(markdown.encode("utf-8"))
+                    source_name = f"{owner}/{repo}/{subpath}"
+                else:
+                    markdown, out_name, size_bytes = await run_in_threadpool(
+                        _convert_github_repo,
+                        owner,
+                        repo,
+                        branch,
+                        subpath,
+                        req.github_token,
+                        md,
+                        req.keep_data_uris,
+                    )
+                    source_name = f"{owner}/{repo}"
+            else:
                 result = await run_in_threadpool(
-                    md.convert_uri, raw_url, keep_data_uris=req.keep_data_uris
+                    md.convert_uri, url, keep_data_uris=req.keep_data_uris
                 )
                 markdown = result.text_content or ""
-                out_name = f"{Path(subpath).stem or repo}.md"
+                slug = Path(parsed.path.rstrip("/")).stem or parsed.netloc
+                out_name = f"{slug}.md"
                 size_bytes = len(markdown.encode("utf-8"))
-                source_name = f"{owner}/{repo}/{subpath}"
-            else:
-                markdown, out_name, size_bytes = await run_in_threadpool(
-                    _convert_github_repo,
-                    owner,
-                    repo,
-                    branch,
-                    subpath,
-                    req.github_token,
-                    md,
-                    req.keep_data_uris,
-                )
-                source_name = f"{owner}/{repo}"
-        else:
-            result = await run_in_threadpool(
-                md.convert_uri, url, keep_data_uris=req.keep_data_uris
-            )
-            markdown = result.text_content or ""
-            slug = Path(parsed.path.rstrip("/")).stem or parsed.netloc
-            out_name = f"{slug}.md"
-            size_bytes = len(markdown.encode("utf-8"))
-            source_name = url
+                source_name = url
     except HTTPException:
         raise
     except UnsupportedFormatException as exc:

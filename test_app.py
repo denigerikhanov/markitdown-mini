@@ -86,3 +86,17 @@ def test_convert_video_uses_whisper_pipeline() -> None:
     assert "Привет, это тест видео." in body["markdown"]
     assert "[00:00 — 00:02]" in body["markdown"]
 
+
+def test_config_reports_stateless_limits() -> None:
+    res = client.get("/config")
+    assert res.status_code == 200
+    cfg = res.json()
+    assert cfg["stateless"] is True
+    assert "max_file_mb" in cfg
+
+
+def test_blocks_private_ssrf_url() -> None:
+    res = client.post("/convert-url", json={"url": "http://127.0.0.1:8000/health"})
+    assert res.status_code == 400
+
+

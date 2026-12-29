@@ -821,7 +821,7 @@
     </div>
     <div class="topbar-meta">
       <span class="status-dot" aria-hidden="true"></span>
-      <span>Локальный сервер · без лимита</span>
+      <span id="serverBadge">Без хранения данных</span>
     </div>
   </header>
 
@@ -860,7 +860,7 @@
         </span>
         <span class="dropzone-title" id="dropTitle">Перетащите файлы сюда или выберите</span>
         <span class="dropzone-hint">
-          <span>Без ограничения размера</span>
+          <span id="limitHint">До 25 МБ</span>
           <span>·</span>
           <span>Вставка</span>
           <kbd class="keycap">⌘V</kbd>
@@ -948,8 +948,9 @@
       </div>
 
       <div class="formats">
-        <p class="formats-label">Поддерживаемые форматы</p>
-        <p class="formats-list">PDF · DOCX · PPTX · XLSX · XLS · HTML · CSV · JSON · XML · EPUB · ZIP · TXT · JPG · PNG · MP4 · MOV · MKV · WEBM · MP3 · WAV · M4A · GitHub · YouTube · URL</p>
+        <p class="formats-label">Приватность и форматы</p>
+        <p class="formats-list" id="privacyNote">Файлы удаляются сразу после конвертации и не сохраняются на сервере.</p>
+        <p class="formats-list" style="margin-top: 6px;">PDF · DOCX · PPTX · XLSX · XLS · HTML · CSV · JSON · XML · EPUB · ZIP · TXT · JPG · PNG · MP4 · MOV · MKV · WEBM · MP3 · WAV · M4A · GitHub · YouTube · URL</p>
       </div>
     </section>
 
@@ -1035,6 +1036,29 @@
     const optLlmModel = document.getElementById("optLlmModel");
     const optLlmBaseUrl = document.getElementById("optLlmBaseUrl");
     const optLlmPrompt = document.getElementById("optLlmPrompt");
+    const serverBadge = document.getElementById("serverBadge");
+    const limitHint = document.getElementById("limitHint");
+    const privacyNote = document.getElementById("privacyNote");
+
+    fetch("/config")
+      .then((r) => r.ok ? r.json() : null)
+      .then((cfg) => {
+        if (!cfg) return;
+        const sizeLabel = cfg.max_file_mb > 0 ? `До ${cfg.max_file_mb} МБ` : "Без лимита размера";
+        limitHint.textContent = sizeLabel;
+        const audioPart = cfg.max_audio_minutes > 0 ? ` · видео/аудио до ${cfg.max_audio_minutes} мин` : "";
+        serverBadge.textContent = `Без хранения данных · ${sizeLabel}`;
+        privacyNote.textContent = `Бесплатно, файлы удаляются сразу после конвертации и не сохраняются на сервере (${sizeLabel}${audioPart}).`;
+        if (Array.isArray(cfg.allowed_whisper_models) && cfg.allowed_whisper_models.length) {
+          Array.from(optWhisperModel.options).forEach((opt) => {
+            opt.hidden = !cfg.allowed_whisper_models.includes(opt.value);
+          });
+          if (cfg.whisper_default_model && cfg.allowed_whisper_models.includes(cfg.whisper_default_model)) {
+            optWhisperModel.value = cfg.whisper_default_model;
+          }
+        }
+      })
+      .catch(() => {});
 
     const docs = [];
     let activeIndex = -1;
