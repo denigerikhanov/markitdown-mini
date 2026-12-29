@@ -900,7 +900,7 @@
             <span>Включить сторонние плагины MarkItDown</span>
           </label>
 
-          <div class="opt-group">
+          <div class="opt-group" id="whisperGroup">
             <p class="opt-caption">Расшифровка видео и аудио (локальный Whisper)</p>
             <select class="text-input text-input-sm" id="optWhisperModel" aria-label="Модель Whisper">
               <option value="tiny">tiny — очень быстро, базовое качество</option>
@@ -1039,17 +1039,20 @@
     const serverBadge = document.getElementById("serverBadge");
     const limitHint = document.getElementById("limitHint");
     const privacyNote = document.getElementById("privacyNote");
+    const whisperGroup = document.getElementById("whisperGroup");
 
-    fetch("/config")
+    fetch("config")
       .then((r) => r.ok ? r.json() : null)
       .then((cfg) => {
         if (!cfg) return;
         const sizeLabel = cfg.max_file_mb > 0 ? `До ${cfg.max_file_mb} МБ` : "Без лимита размера";
         limitHint.textContent = sizeLabel;
-        const audioPart = cfg.max_audio_minutes > 0 ? ` · видео/аудио до ${cfg.max_audio_minutes} мин` : "";
+        const audioPart = cfg.whisper_enabled && cfg.max_audio_minutes > 0 ? ` · видео/аудио до ${cfg.max_audio_minutes} мин` : "";
         serverBadge.textContent = `Без хранения данных · ${sizeLabel}`;
         privacyNote.textContent = `Бесплатно, файлы удаляются сразу после конвертации и не сохраняются на сервере (${sizeLabel}${audioPart}).`;
-        if (Array.isArray(cfg.allowed_whisper_models) && cfg.allowed_whisper_models.length) {
+        if (cfg.whisper_enabled === false) {
+          whisperGroup.style.display = "none";
+        } else if (Array.isArray(cfg.allowed_whisper_models) && cfg.allowed_whisper_models.length) {
           Array.from(optWhisperModel.options).forEach((opt) => {
             opt.hidden = !cfg.allowed_whisper_models.includes(opt.value);
           });
@@ -1309,7 +1312,7 @@
         formData.append("llm_prompt", opts.llm_prompt);
 
         try {
-          const res = await fetch("/convert", { method: "POST", body: formData });
+          const res = await fetch("convert", { method: "POST", body: formData });
           const payload = await res.json().catch(() => ({}));
           if (!res.ok) {
             throw new Error(payload.detail || `Не удалось преобразовать ${file.name}.`);
@@ -1331,7 +1334,7 @@
       setBusy(true);
 
       try {
-        const res = await fetch("/convert-url", {
+        const res = await fetch("convert-url", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url, ...getOptions() }),

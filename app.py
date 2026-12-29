@@ -39,6 +39,7 @@ MAX_AUDIO_SECONDS = int(os.getenv("MAX_AUDIO_SECONDS", "600"))  # 10 min default
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "10"))
 MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS", "2")))
 ALLOW_PRIVATE_URLS = os.getenv("ALLOW_PRIVATE_URLS", "0") == "1"
+ENABLE_WHISPER = os.getenv("ENABLE_WHISPER", "1") == "1"
 WHISPER_DEFAULT_MODEL = os.getenv("WHISPER_DEFAULT_MODEL", "small")
 ALLOWED_WHISPER_MODELS = {
     m.strip()
@@ -213,6 +214,11 @@ def _transcribe_media(
     whisper_model: str = WHISPER_DEFAULT_MODEL,
     whisper_language: str = "",
 ) -> str:
+    if not ENABLE_WHISPER:
+        raise HTTPException(
+            status_code=422,
+            detail="Расшифровка видео и аудио отключена на этом сервере из-за лимита памяти. Для видео запустите приложение локально или через Docker.",
+        )
     if MAX_AUDIO_SECONDS > 0:
         duration_sec = _probe_duration_seconds(tmp_path)
         if duration_sec is not None and duration_sec > MAX_AUDIO_SECONDS:
@@ -458,8 +464,9 @@ async def get_config() -> dict:
         "max_repo_zip_mb": MAX_REPO_ZIP_MB,
         "max_audio_minutes": MAX_AUDIO_SECONDS // 60 if MAX_AUDIO_SECONDS > 0 else 0,
         "rate_limit_per_min": RATE_LIMIT_PER_MIN,
+        "whisper_enabled": ENABLE_WHISPER,
         "whisper_default_model": WHISPER_DEFAULT_MODEL,
-        "allowed_whisper_models": sorted(ALLOWED_WHISPER_MODELS),
+        "allowed_whisper_models": sorted(ALLOWED_WHISPER_MODELS) if ENABLE_WHISPER else [],
         "stateless": True,
     }
 
